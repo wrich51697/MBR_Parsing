@@ -6,64 +6,55 @@
 # Description: Single entry point to start the server, parse the MBR, and send data to the server.
 # Revised on:
 
-import threading
-import time
+import argparse
 import logging
+from pathlib import Path
+import queue
+import threading
+
 from mbr_parser import MBRParser
 from partition_client import PartitionClient
 from server import start_server
 
-# Configure logging
-logging.basicConfig(
-    filename='logs/run_log.txt',
-    level=logging.DEBUG,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
 
-# function: start_server_thread
-# purpose: Starts the server in a separate thread
-# inputs: None
-# returns: None
-def start_server_thread():
+def main(argv=None):
+    arguments = argparse.ArgumentParser(description='Inspect the first partition of an MBR image.')
+    arguments.add_argument('image', nargs='?', default=Path(__file__).parent / 'resources' / 'block.dd')
+    args = arguments.parse_args(argv)
+    logging.basicConfig(level=logging.INFO)
     try:
-        # Runs the server in a separate thread
-        server_thread = threading.Thread(target=start_server, daemon=True)
-        server_thread.start()
-        logging.info("Server started in a separate thread.")
-        print("Server started in a separate thread.")
-    except Exception as e:
-        logging.exception(f"Error starting server thread: {e}")
-        print(f"Error starting server thread: {e}")
-
-# function: main
-# purpose: Main function to orchestrate the flow of the program
-# inputs: None
-# returns: None
-def main():
-    try:
-        # Start the server
-        start_server_thread()
-
-        # Give the server a moment to start up
-        time.sleep(1)
-
-        # Initialize MBRParser and read the MBR data
-        parser = MBRParser('resources/block.dd')
+        parser = MBRParser(args.image)
         parser.read_mbr()
-        partition_data = parser.extract_first_partition()
-        logging.info("Partition entry extracted successfully.")
-        print("Partition entry extracted:", partition_data)
+        entry = parser.extract_first_partition()
+        # Let the OS select a free local port; signal readiness instead of sleeping.
+        ready = queue.Queue()
+        errors = []
 
-        # Initialize PartitionClient and send the data to the server
-        client = PartitionClient()
-        client.send_partition_data(partition_data)
-        logging.info("Partition data sent to the server successfully.")
-        print("Partition data sent to the server.")
+        def serve():
+            try:
+                start_server(port=0, ready=lambda port: ready.put(port))
+            except Exception as error:
+                errors.append(error)
+                ready.put(None)
 
-    except Exception as e:
-        logging.exception(f"Unexpected error in main execution: {e}")
-        print(f"Unexpected error: {e}")
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            port = ready.get(timeout=6)
+            if port is None:
+                raise errors[0]
+            PartitionClient(port=port).send_partition_data(entry)
+        finally:
+            thread.join(timeout=6)
+        if thread.is_alive():
+            raise TimeoutError('The demonstration server did not finish.')
+        if errors:
+            raise errors[0]
+        return 0
+    except (OSError, ValueError, queue.Empty) as error:
+        logging.error('MBR demonstration failed: %s', error)
+        return 1
 
-# Main execution block
-if __name__ == "__main__":
-    main()
+
+if __name__ == '__main__':
+    raise SystemExit(main())

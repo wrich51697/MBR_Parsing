@@ -1,66 +1,89 @@
-# test_mbr_parser.py
 # Author: William Richmond
-# Date: 2024-11-09
-# Class: CYBR-260-45
-# Assignment: MBR Parsing Tests
-# Description: Unit tests for the MBRParser class with enhanced error handling.
-# Revised on: 2024-11-16
-
-
-import unittest
-from mbr_parser import MBRParser
-import logging
+# Original coursework: CYBR-260-45, November 2024
+# Description: Regression tests for binary parsing and local transport boundaries.
 import struct
+import tempfile
+from pathlib import Path
+import unittest
+from unittest.mock import Mock
 
-# Configure logging for test output
-logging.basicConfig(level=logging.DEBUG)
+from mbr_parser import MBRParser
+from partition_client import PartitionClient
+from server import parse_partition_entry, receive_partition
+from run import main
+
 
 class TestMBRParser(unittest.TestCase):
-    # Unit tests for the MBRParser class.
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.image = Path(self.directory.name) / 'sample.dd'
+        self.entry = bytearray(16)
+        self.entry[0] = 0x80
+        self.entry[4] = 0x83
+        struct.pack_into('<I', self.entry, 8, 2048)
+        self.record = bytearray(512)
+        self.record[446:462] = self.entry
+        self.record[510:512] = b'\x55\xaa'
+        self.image.write_bytes(self.record)
 
-    # function: setUpClass
-    # purpose: Initialize the MBRParser with the 'block.dd' file
-    # inputs: None
-    # returns: None
-    @classmethod
-    def setUpClass(cls):
-        try:
-            cls.parser = MBRParser('resources/block.dd')
-            cls.parser.read_mbr()
-        except Exception as e:
-            logging.error(f"Setup error: {e}")
-            raise
+    def test_known_values(self):
+        parser = MBRParser(self.image)
+        parser.read_mbr()
+        self.assertEqual(parse_partition_entry(parser.extract_first_partition()),
+                         {'active': True, 'partition_type': 0x83, 'start_lba': 2048})
 
-    # function: test_extract_first_partition
-    # purpose: Tests the extraction of the first partition entry
-    # inputs: None
-    # returns: None
-    def test_extract_first_partition(self):
-        try:
-            # Extract the first partition entry (16 bytes)
-            partition_entry = self.parser.extract_first_partition()
+    def test_inactive_entry(self):
+        self.entry[0] = 0
+        self.assertFalse(parse_partition_entry(self.entry)['active'])
 
-            # Ensure the extracted entry is of correct length
-            self.assertEqual(len(partition_entry), 16, "Partition entry should be 16 bytes long.")
+    def test_missing_file(self):
+        with self.assertRaises(FileNotFoundError):
+            MBRParser(self.image.with_name('missing.dd'))
 
-            # Parse the partition entry for testing
-            status_byte = partition_entry[0]
-            partition_type = partition_entry[4]
-            start_address = struct.unpack('<I', partition_entry[8:12])[0]
+    def test_extract_before_read(self):
+        with self.assertRaises(ValueError):
+            MBRParser(self.image).extract_first_partition()
 
-            # Assertions to check the correctness of parsed values
-            self.assertIsInstance(status_byte, int, "Status byte should be an integer.")
-            self.assertIsInstance(partition_type, int, "Partition type should be an integer.")
-            self.assertIsInstance(start_address, int, "Starting address should be an integer.")
+    def test_short_or_invalid_record(self):
+        for data in (b'', b'x' * 511, b'x' * 512):
+            with self.subTest(length=len(data)):
+                self.image.write_bytes(data)
+                with self.assertRaises(ValueError):
+                    MBRParser(self.image).read_mbr()
 
-            # Print parsed values for verification
-            print(f"Status Byte: {status_byte:#02x}")
-            print(f"Partition Type: {partition_type:#02x}")
-            print(f"Starting Address (LBA): {start_address}")
+    def test_failed_reread_clears_state(self):
+        parser = MBRParser(self.image)
+        parser.read_mbr()
+        self.image.write_bytes(b'')
+        with self.assertRaises(ValueError):
+            parser.read_mbr()
+        with self.assertRaises(ValueError):
+            parser.extract_first_partition()
 
-        except Exception as e:
-            logging.error(f"Test error: {e}")
-            self.fail(f"Test failed with error: {e}")
+    def test_invalid_partition(self):
+        for entry in (b'', bytes(15), bytes(17), bytes([1]) + bytes(15)):
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                parse_partition_entry(entry)
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_fragmented_tcp_message(self):
+        connection = Mock()
+        connection.recv.side_effect = [bytes(self.entry[:3]), bytes(self.entry[3:9]), bytes(self.entry[9:])]
+        self.assertEqual(receive_partition(connection), bytes(self.entry))
+
+    def test_truncated_tcp_message(self):
+        connection = Mock()
+        connection.recv.side_effect = [bytes(4), b'']
+        with self.assertRaises(ValueError):
+            receive_partition(connection)
+
+    def test_client_rejects_invalid_length(self):
+        with self.assertRaises(ValueError):
+            PartitionClient().send_partition_data(b'')
+
+    def test_local_round_trip(self):
+        self.assertEqual(main([str(self.image)]), 0)
+
+    def test_cli_reports_invalid_image(self):
+        self.image.write_bytes(b'')
+        self.assertEqual(main([str(self.image)]), 1)

@@ -1,98 +1,45 @@
-# MBR Parser Project
+# MBR Parsing
 
-## Author
-William Richmond
+Python coursework by William Richmond for CYBR-260-45 (November 2024), maintained as a small binary-data and socket-programming example.
 
-## Date
-2024-11-16
+## Scope
 
-## Class
-CYBR-260-45
+Reads the first 512 bytes of a disk image, checks its MBR signature, and extracts **only the first 16-byte partition entry**. A local TCP client sends that entry to a single-connection server, which displays its active status, partition type, and little-endian starting LBA.
 
-## Assignment
-MBR Parsing
+This is an educational image parser, not a complete partition validator or forensic tool. It does not parse GPT, extended partitions, the other three MBR entries, or filesystem contents. It never writes to the input image. The TCP demonstration has no authentication or encryption and is intended for localhost only.
 
-## Description
-This project contains a Python program that parses the Master Boot Record (MBR) of a `.dd` disk image file (`block.dd`). The program extracts and processes the following information from the first partition entry:
-- Status byte (Active/Inactive)
-- Partition type (e.g., 0x83 for Linux)
-- Starting address of the partition (LBA)
+## Run
 
-The project includes a server-client architecture, where the extracted partition entry is sent to a server for analysis.
+Requires Python 3.10 or newer; no third-party packages.
 
-## Project Structure
-
-```text
-MBR_Parsing/
-├── docs/                   # Documentation folder
-│   ├── mbr_structure.txt   # Detailed structure of the MBR
-│   └── external_resources.txt  # Links to external downloads
-├── logs/                   # Log files directory
-│   ├── log.txt
-│   ├── server_log.txt
-│   └── run_log.txt
-├── resources/              # Additional resources and disk image file
-│   └── block.dd
-├── tests/                  # Unit tests
-│   └── test_mbr_parser.py
-├── mbr_parser.py           # MBRParser class for parsing the MBR
-├── partition_client.py     # Client script to send partition data to the server
-├── server.py               # Server script to receive and process partition data
-├── run.py                  # Main entry point for the program
-├── README.md               # Project overview and usage instructions
-├── requirements.txt        # List of dependencies
-└── LICENSE                 # License information
-
+```sh
+git clone https://github.com/wrich51697/MBR_Parsing.git
+cd MBR_Parsing
+python run.py
+python run.py path/to/image.dd
 ```
 
-## Requirements
-- Python 3.8 or higher
-- unittest (standard library)
-- logging (standard library)
+The combined demo chooses an available loopback port and waits for listener readiness. Failures return a nonzero exit code. To run the components separately, start `python server.py` in one terminal and `python partition_client.py` in another (port 65432).
 
-## Installation
-1. Clone the repository or download the project files.
-2. Ensure that block.dd is in the resources/ folder.
-3. Install Python 3 if it’s not already installed.
+## Verification
 
-## Usage
-1. Run the entire program using the main entry point:
-    ```bash
-    python run.py
-    ```
-2. Start the server independently (if needed):
-    ```bash
-    python server.py
-    ```
-3. Run the unit tests:
-    ```bash
-    python -m unittest tests/test_mbr_parser.py
-    ```
+```sh
+python -m unittest discover -s tests -v
+```
 
-## Logging
-Log files are automatically created in the logs/ directory:
+Tests cover known binary values, missing/truncated images, signatures, stale parser state, partition boundaries, fragmented TCP reads, and an actual loopback round trip. These checks do not establish forensic correctness for arbitrary images.
 
-- log.txt: Logs related to the MBR parsing (mbr_parser.py).
-- server_log.txt: Logs related to server events (server.py).
-- run_log.txt: Logs for the main entry point (run.py).
-Check these files for detailed error information and program status.
+## Files
 
-## Resources
-- [Wikipedia: Master Boot Record](https://en.wikipedia.org/wiki/Master_boot_record)
+- `mbr_parser.py`: read and extract binary data.
+- `partition_client.py`, `server.py`: local transport and interpretation.
+- `run.py`: coordinated demonstration.
+- `resources/block.dd`: original coursework sample image.
+- `Docs/mbr_structure.txt`: coursework structure notes.
+- `tests/`: regression tests. Runtime logs and IDE settings are excluded.
 
-- `resources/mbr_structure.txt` - Detailed text file describing the MBR structure.
+Original coursework dates remain in source headers. The portfolio maintenance changes strengthen validation, transport handling, and reproducibility; they do not expand this into a complete disk-analysis product.
 
-## Future Enhancements
-- Add support for parsing additional partition entries (beyond the first).
-- Include a more comprehensive analysis of different partition types.
-- Implement multithreading for handling multiple client connections.
-- Integrate a graphical user interface (GUI) for improved user experience.
+## Author and license
 
-
-### Summary of Changes:
-1. **Updated Project Structure**: Reflects the new organization, including `logs/`, `resources/`, and `tests/` folders.
-2. **Updated Usage Section**: Recommends using `run.py` as the primary entry point.
-3. **Logging Section**: Clearly describes the purpose of each log file.
-4. **Future Enhancements**: Added new ideas based on the current project capabilities.
-
-
+William Richmond — [portfolio](https://www.wbr.it.com/). MIT license; see LICENSE.

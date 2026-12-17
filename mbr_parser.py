@@ -7,70 +7,33 @@
 # Revised on: 2024-11-16
 
 import logging
-import os
+from pathlib import Path
 
-# Configure logging
-logging.basicConfig(
-    filename='logs/log.txt',
-    level=logging.DEBUG,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
+logger = logging.getLogger(__name__)
+
 
 class MBRParser:
-    # Class to parse the Master Boot Record (MBR) from a .dd file.
+    """Read an image without modifying it; extract only the first MBR entry."""
 
-    # function: __init__
-    # purpose: Initialize the MBRParser with the filename of the .dd file
-    # inputs: filename (str)
-    # returns: None
     def __init__(self, filename):
-        if not os.path.isfile(filename):
-            logging.error(f"Invalid file path: {filename}")
-            raise FileNotFoundError(f"The file '{filename}' does not exist.")
-        self.filename = filename
+        self.filename = Path(filename)
+        if not self.filename.is_file():
+            raise FileNotFoundError(self.filename)
         self.mbr = None
-        logging.info(f"MBRParser initialized with file: {filename}")
 
-    # function: read_mbr
-    # purpose: Reads the first 512 bytes of the .dd file (the MBR)
-    # inputs: None
-    # returns: None
     def read_mbr(self):
-        try:
-            with open(self.filename, 'rb') as file:
-                self.mbr = file.read(512)
-                if len(self.mbr) != 512:
-                    logging.error("Failed to read the full MBR (512 bytes expected).")
-                    raise ValueError("MBR data is incomplete.")
-            logging.info("MBR read successfully.")
-        except FileNotFoundError:
-            logging.error(f"File not found: {self.filename}")
-            raise
-        except PermissionError:
-            logging.error(f"Permission denied when accessing: {self.filename}")
-            raise
-        except OSError as e:
-            logging.error(f"OS error while reading the file: {e}")
-            raise
-        except Exception as e:
-            logging.exception(f"Unexpected error while reading MBR: {e}")
-            raise
+        # Clear stale state so a failed reread cannot expose an older record.
+        self.mbr = None
+        with self.filename.open('rb') as image:
+            record = image.read(512)
+        if len(record) != 512:
+            raise ValueError('MBR data is incomplete: expected 512 bytes.')
+        if record[510:512] != b'\x55\xaa':
+            raise ValueError('Invalid MBR signature.')
+        self.mbr = record
+        logger.info('Read MBR from %s', self.filename)
 
-    # function: extract_first_partition
-    # purpose: Extracts the first partition entry from the MBR
-    # inputs: None
-    # returns: partition_entry (bytes)
     def extract_first_partition(self):
-        try:
-            if not self.mbr:
-                logging.error("MBR data not loaded. Call read_mbr() first.")
-                raise ValueError("MBR data not loaded. Call read_mbr() first.")
-            partition_entry = self.mbr[0x1BE:0x1CE]
-            logging.info("First partition entry extracted successfully.")
-            return partition_entry
-        except IndexError:
-            logging.error("Error extracting partition entry: Data index out of range.")
-            raise
-        except Exception as e:
-            logging.exception(f"Unexpected error while extracting partition entry: {e}")
-            raise
+        if self.mbr is None:
+            raise ValueError('Call read_mbr() before extracting a partition.')
+        return self.mbr[446:462]
